@@ -1,5 +1,7 @@
-//Task 1 (serial): adjacency and distance matrices of G1, G2, G3, and each
-//graph's degree, diameter and average distance
+//Serial analysis
+//Task 1: adjacency and distance matrices of G1, G2, G3, and each graph's
+//degree, diameter and average distance
+//Task 2: brute-force check that phi is an isomorphism G2 -> G3
 
 #include "topo.h"
 #include <errno.h>
@@ -135,6 +137,53 @@ int main(int argc, char **argv) {
     }
     fclose(fs);
 
-    printf("\nwrote G*_adj.csv, G*_dist.csv and summary.csv to %s/\n", dir);
-    return 0;
+    //Task 2: phi must be one-to-one, and u ~ v in G2 iff phi(u) ~ phi(v) in G3
+    int seen[NV] = {0};
+    int bij_err = 0;
+    for (int r = 0; r < NV; r++) {
+        seen[phi(r)]++;
+        if (phi_inv(phi(r)) != r) {
+            bij_err++;
+        }
+    }
+    for (int s = 0; s < NV; s++) {
+        if (seen[s] != 1) {
+            bij_err++;
+        }
+    }
+
+    //G2 is g[1], G3 is g[2]; distances are checked too, not just edges
+    int edge_err = 0;
+    int dist_err = 0;
+    for (int u = 0; u < NV; u++) {
+        for (int v = 0; v < NV; v++) {
+            if (adj[1][u][v] != adj[2][phi(u)][phi(v)]) {
+                edge_err++;
+            }
+            if (dist[1][u][v] != dist[2][phi(u)][phi(v)]) {
+                dist_err++;
+            }
+        }
+    }
+    int iso = (bij_err == 0 && edge_err == 0 && dist_err == 0);
+
+    printf("\nTask 2: phi(a,b,c) = g(a) g(b) g(c), checked over all %d x %d pairs\n", NV, NV);
+    printf("bijection errors %d, edge mismatches %d, distance mismatches %d -> %s\n",
+           bij_err, edge_err, dist_err, iso ? "G2 and G3 are isomorphic" : "FAIL");
+
+    FILE *fp = open_out(dir, "phi.csv");
+    fprintf(fp, "g2_rank,a,b,c,g3_label,g3_bits\n");
+    for (int r = 0; r < NV; r++) {
+        int s = phi(r);
+        char bits[7];
+        for (int b = 0; b < 6; b++) {
+            bits[b] = ((s >> (5 - b)) & 1) ? '1' : '0';
+        }
+        bits[6] = '\0';
+        fprintf(fp, "%d,%d,%d,%d,%d,%s\n", r, r >> 4, (r >> 2) & 3, r & 3, s, bits);
+    }
+    fclose(fp);
+
+    printf("\nwrote G*_adj.csv, G*_dist.csv, summary.csv and phi.csv to %s/\n", dir);
+    return iso ? 0 : 1;
 }

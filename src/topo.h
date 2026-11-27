@@ -22,4 +22,9 @@ typedef struct {
 void graph_build(graph_id_t id, graph_t *g);
 int graph_is_edge(const graph_t *g, int u, int v);
 
+//Gray code bijection G2 -> G3, (a, b, c) -> g(a) g(b) g(c)
+int gray2(int a);
+int phi(int r);
+int phi_inv(int label);
+
 #endif

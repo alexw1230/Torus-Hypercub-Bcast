@@ -65,3 +65,24 @@ int graph_is_edge(const graph_t *g, int u, int v) {
     }
     return 0;
 }
+
+//0 -> 00, 1 -> 01, 2 -> 11, 3 -> 10. On 2 bits this map is its own inverse
+int gray2(int a) {
+    return a ^ (a >> 1);
+}
+
+//G2 rank 16a + 4b + c -> G3 label g(a) g(b) g(c)
+int phi(int r) {
+    int a = (r >> 4) & 3;
+    int b = (r >> 2) & 3;
+    int c = r & 3;
+    return (gray2(a) << 4) | (gray2(b) << 2) | gray2(c);
+}
+
+//Decode each 2-bit block back to its Z4 coordinate
+int phi_inv(int label) {
+    int a = gray2((label >> 4) & 3);
+    int b = gray2((label >> 2) & 3);
+    int c = gray2(label & 3);
+    return 16 * a + 4 * b + c;
+}
