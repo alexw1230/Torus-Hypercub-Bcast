@@ -8,10 +8,18 @@
 #SBATCH --output=bcast_%j.out
 
 module purge
+module load slurm
 module load gcc/13.2.0
 module load openmpi/gcc13.2/4.1.6
 
 set -euo pipefail
+
+#With 2 nodes, mpirun starts its daemon on the second node through srun,
+#so stop now if module purge left srun off the PATH
+if ! command -v srun > /dev/null; then
+  echo "srun not found after module load, check 'module avail slurm'" >&2
+  exit 1
+fi
 
 export OMPI_MCA_coll_hcoll_enable=0
 

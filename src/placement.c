@@ -26,7 +26,7 @@ void placement_gather(placement_t *P) {
 
     MPI_Get_processor_name(host, &len);
     memset(name, 0, sizeof(name));
-    snprintf(name, sizeof(name), "%s", host);
+    snprintf(name, sizeof(name), "%.63s", host);
 
     //Ranks are bound to cores, so the cpu does not move during the run
     mine[0] = sched_getcpu();
