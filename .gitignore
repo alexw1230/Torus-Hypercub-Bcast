@@ -1,0 +1,15 @@
+#Run outputs (folders kept with .gitkeep)
+results/*
+!**/.gitkeep
+
+#Build products
+graphs
+bcast
+build/
+
+#Slurm logs
+*.out
+
+#Python
+__pycache__/
+*.pyc
