@@ -27,4 +27,23 @@ int gray2(int a);
 int phi(int r);
 int phi_inv(int label);
 
+typedef enum {
+    T_OPT = 0        //Round-optimal tree (dimension-ordered / binomial)
+} tree_id_t;
+
+typedef struct {
+    tree_id_t id;
+    int root;
+    int parent[NV];          //-1 for the root
+    int nchild[NV];
+    int child[NV][MAXDEG];   //In send order, slowest subtree first
+    int level[NV];           //Hops from the root
+    int depth;               //Rounds if a node can send to all children at once
+    int rounds;              //Rounds if a node sends one message per round
+} tree_t;
+
+void tree_build(const graph_t *g, tree_id_t t, int root, tree_t *T);
+int tree_check(const graph_t *g, const tree_t *T);
+const char *tree_name(tree_id_t t);
+
 #endif

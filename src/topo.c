@@ -1,4 +1,5 @@
 #include "topo.h"
+#include <stdio.h>
 #include <string.h>
 
 //Rank layouts
@@ -85,4 +86,141 @@ int phi_inv(int label) {
     int b = gray2((label >> 2) & 3);
     int c = gray2(label & 3);
     return 16 * a + 4 * b + c;
+}
+
+const char *tree_name(tree_id_t t) {
+    (void)t;
+    return "opt";
+}
+
+//Next hop toward 0 on an n-ring. Offsets up to n/2 go back down, the rest go up
+static int ring_parent(int d, int n) {
+    if (d <= n / 2) {
+        return d - 1;
+    }
+    return mod(d + 1, n);
+}
+
+//Binomial tree on Q6 in labels relative to the root: the parent clears the
+//lowest set bit, so the root sends across bit 5 first, then 4, ..., then 0
+static int binomial_parent(int w) {
+    return w & (w - 1);
+}
+
+static int opt_parent(const graph_t *g, int v, int root) {
+    if (g->id == G_TORUS2D) {
+        int dx = mod((v / 8) - (root / 8), 8);
+        int dy = mod((v % 8) - (root % 8), 8);
+
+        //Spread along x around the root's row first, then every column along y
+        if (dy != 0) {
+            dy = ring_parent(dy, 8);
+        } else {
+            dx = ring_parent(dx, 8);
+        }
+        return 8 * mod(root / 8 + dx, 8) + mod(root % 8 + dy, 8);
+    }
+    if (g->id == G_HYPERCUBE) {
+        return binomial_parent(v ^ root) ^ root;
+    }
+
+    //G2: the same binomial tree, carried over through phi
+    int w = phi(v) ^ phi(root);
+    return phi_inv(binomial_parent(w) ^ phi(root));
+}
+
+void tree_build(const graph_t *g, tree_id_t t, int root, tree_t *T) {
+    memset(T, 0, sizeof(*T));
+    T->id = t;
+    T->root = root;
+
+    for (int v = 0; v < NV; v++) {
+        T->parent[v] = (v == root) ? -1 : opt_parent(g, v, root);
+    }
+    for (int v = 0; v < NV; v++) {
+        int p = T->parent[v];
+        if (p >= 0) {
+            T->child[p][T->nchild[p]++] = v;
+        }
+    }
+
+    //BFS order from the root gives every level
+    int order[NV];
+    int head = 0;
+    int tail = 0;
+    order[tail++] = root;
+    T->level[root] = 0;
+    while (head < tail) {
+        int v = order[head++];
+        for (int i = 0; i < T->nchild[v]; i++) {
+            int c = T->child[v][i];
+            T->level[c] = T->level[v] + 1;
+            if (T->level[c] > T->depth) {
+                T->depth = T->level[c];
+            }
+            order[tail++] = c;
+        }
+    }
+
+    //Single-port: a node sends to one child per round, so it serves the child
+    //with the slowest subtree first. Then, with children in that order,
+    //  time(v) = max_i (i + time(c_i)),  i = 1, 2, ...,  time(leaf) = 0
+    int time[NV];
+    for (int k = tail - 1; k >= 0; k--) {
+        int v = order[k];
+        int n = T->nchild[v];
+        int *c = T->child[v];
+
+        //Insertion sort, slowest subtree first, ties by rank
+        for (int i = 1; i < n; i++) {
+            int x = c[i];
+            int j = i - 1;
+            while (j >= 0 && (time[c[j]] < time[x] ||
+                              (time[c[j]] == time[x] && c[j] > x))) {
+                c[j + 1] = c[j];
+                j--;
+            }
+            c[j + 1] = x;
+        }
+
+        time[v] = 0;
+        for (int i = 0; i < n; i++) {
+            if (i + 1 + time[c[i]] > time[v]) {
+                time[v] = i + 1 + time[c[i]];
+            }
+        }
+    }
+    T->rounds = time[root];
+}
+
+//0 if every tree edge is a graph edge and the tree spans all 64 vertices
+int tree_check(const graph_t *g, const tree_t *T) {
+    for (int v = 0; v < NV; v++) {
+        int p = T->parent[v];
+        if (v == T->root) {
+            if (p != -1) {
+                return 1;
+            }
+            continue;
+        }
+        if (p < 0 || p >= NV || !graph_is_edge(g, p, v)) {
+            fprintf(stderr, "%s %s tree: %d -> %d is not an edge\n",
+                    g->name, tree_name(T->id), p, v);
+            return 1;
+        }
+    }
+
+    //Walk every vertex up to the root, which also rules out cycles
+    for (int v = 0; v < NV; v++) {
+        int u = v;
+        int steps = 0;
+        while (u != T->root && steps <= NV) {
+            u = T->parent[u];
+            steps++;
+        }
+        if (u != T->root) {
+            return 1;
+        }
+    }
+    return 0;
 }

@@ -2,6 +2,7 @@
 //Task 1: adjacency and distance matrices of G1, G2, G3, and each graph's
 //degree, diameter and average distance
 //Task 2: brute-force check that phi is an isomorphism G2 -> G3
+//Task 4: broadcast trees from vertex 0 against the round lower bounds
 
 #include "topo.h"
 #include <errno.h>
@@ -29,6 +30,33 @@ static void bfs(const graph_t *g, int src, int *dist) {
             }
         }
     }
+}
+
+//Plays the single-port schedule round by round, separately from the formula in
+//tree_build: every node that held the message before round r sends to its next
+//child in round r. Returns the number of rounds; when[v] = round v was informed
+static int simulate_single_port(const tree_t *T, int *when) {
+    int next[NV] = {0};
+    int informed = 1;
+    int r = 0;
+    for (int v = 0; v < NV; v++) {
+        when[v] = -1;
+    }
+    when[T->root] = 0;
+
+    while (informed < NV) {
+        r++;
+        for (int v = 0; v < NV; v++) {
+            if (when[v] >= 0 && when[v] < r && next[v] < T->nchild[v]) {
+                when[T->child[v][next[v]++]] = r;
+                informed++;
+            }
+        }
+        if (r > NV) {
+            return -1;
+        }
+    }
+    return r;
 }
 
 static FILE *open_out(const char *dir, const char *name) {
@@ -184,6 +212,58 @@ int main(int argc, char **argv) {
     }
     fclose(fp);
 
-    printf("\nwrote G*_adj.csv, G*_dist.csv, summary.csv and phi.csv to %s/\n", dir);
-    return iso ? 0 : 1;
+    //Task 4: lower bound = max(diameter, log2 64 = 6), diameter = eccentricity of 0
+    printf("\nTask 4: broadcast trees from vertex 0\n");
+    printf("%-4s %-5s %10s %6s %10s %12s %12s\n", "G", "tree", "root sends", "depth",
+           "1-port rnds", "simulated", "lower bound");
+
+    FILE *ft = open_out(dir, "trees.csv");
+    fprintf(ft, "graph,tree,vertex,parent,level,round_informed,children\n");
+    int trees_ok = 1;
+    int g1_when[NV];
+    for (int k = 0; k < 3; k++) {
+        int ecc = 0;
+        for (int v = 0; v < NV; v++) {
+            if (dist[k][0][v] > ecc) {
+                ecc = dist[k][0][v];
+            }
+        }
+        int lb = (ecc > 6) ? ecc : 6;
+
+        tree_t T;
+        int when[NV];
+        tree_build(&g[k], T_OPT, 0, &T);
+        int sim = simulate_single_port(&T, when);
+        if (tree_check(&g[k], &T) != 0 || sim != T.rounds || T.rounds < lb) {
+            trees_ok = 0;
+        }
+        printf("%-4s %-5s %10d %6d %10d %12d %12d\n", g[k].name, tree_name(T.id),
+               T.nchild[0], T.depth, T.rounds, sim, lb);
+
+        for (int v = 0; v < NV; v++) {
+            fprintf(ft, "%s,%s,%d,%d,%d,%d,", g[k].name, tree_name(T.id), v,
+                    T.parent[v], T.level[v], when[v]);
+            for (int i = 0; i < T.nchild[v]; i++) {
+                fprintf(ft, "%s%d", i ? " " : "", T.child[v][i]);
+            }
+            fprintf(ft, "\n");
+        }
+        if (k == 0) {
+            memcpy(g1_when, when, sizeof(when));
+        }
+    }
+    fclose(ft);
+    printf("trees %s\n", trees_ok ? "valid, simulation matches, bounds met" : "FAIL");
+
+    //Round in which each vertex of G1 is informed, laid out as the 8 x 8 torus
+    printf("\nG1 single-port schedule, round informed (row = x, column = y):\n");
+    for (int x = 0; x < 8; x++) {
+        for (int y = 0; y < 8; y++) {
+            printf("%3d", g1_when[8 * x + y]);
+        }
+        printf("\n");
+    }
+
+    printf("\nwrote G*_adj.csv, G*_dist.csv, summary.csv, phi.csv and trees.csv to %s/\n", dir);
+    return (iso && trees_ok) ? 0 : 1;
 }
