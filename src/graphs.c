@@ -230,26 +230,30 @@ int main(int argc, char **argv) {
         }
         int lb = (ecc > 6) ? ecc : 6;
 
-        tree_t T;
-        int when[NV];
-        tree_build(&g[k], T_OPT, 0, &T);
-        int sim = simulate_single_port(&T, when);
-        if (tree_check(&g[k], &T) != 0 || sim != T.rounds || T.rounds < lb) {
-            trees_ok = 0;
-        }
-        printf("%-4s %-5s %10d %6d %10d %12d %12d\n", g[k].name, tree_name(T.id),
-               T.nchild[0], T.depth, T.rounds, sim, lb);
-
-        for (int v = 0; v < NV; v++) {
-            fprintf(ft, "%s,%s,%d,%d,%d,%d,", g[k].name, tree_name(T.id), v,
-                    T.parent[v], T.level[v], when[v]);
-            for (int i = 0; i < T.nchild[v]; i++) {
-                fprintf(ft, "%s%d", i ? " " : "", T.child[v][i]);
+        //The optimal tree must meet the bound exactly; the chain only has to be valid
+        for (int t = 0; t < 2; t++) {
+            tree_t T;
+            int when[NV];
+            tree_build(&g[k], (tree_id_t)t, 0, &T);
+            int sim = simulate_single_port(&T, when);
+            if (tree_check(&g[k], &T) != 0 || sim != T.rounds ||
+                (t == T_OPT && T.rounds != lb)) {
+                trees_ok = 0;
             }
-            fprintf(ft, "\n");
-        }
-        if (k == 0) {
-            memcpy(g1_when, when, sizeof(when));
+            printf("%-4s %-5s %10d %6d %10d %12d %12d\n", g[k].name, tree_name(T.id),
+                   T.nchild[0], T.depth, T.rounds, sim, lb);
+
+            for (int v = 0; v < NV; v++) {
+                fprintf(ft, "%s,%s,%d,%d,%d,%d,", g[k].name, tree_name(T.id), v,
+                        T.parent[v], T.level[v], when[v]);
+                for (int i = 0; i < T.nchild[v]; i++) {
+                    fprintf(ft, "%s%d", i ? " " : "", T.child[v][i]);
+                }
+                fprintf(ft, "\n");
+            }
+            if (k == 0 && t == T_OPT) {
+                memcpy(g1_when, when, sizeof(when));
+            }
         }
     }
     fclose(ft);

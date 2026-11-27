@@ -28,7 +28,8 @@ int phi(int r);
 int phi_inv(int label);
 
 typedef enum {
-    T_OPT = 0        //Round-optimal tree (dimension-ordered / binomial)
+    T_OPT = 0,       //Round-optimal tree (dimension-ordered / binomial)
+    T_CHAIN = 1      //Hamiltonian path from the root, for pipelining
 } tree_id_t;
 
 typedef struct {

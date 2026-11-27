@@ -89,8 +89,7 @@ int phi_inv(int label) {
 }
 
 const char *tree_name(tree_id_t t) {
-    (void)t;
-    return "opt";
+    return (t == T_OPT) ? "opt" : "chain";
 }
 
 //Next hop toward 0 on an n-ring. Offsets up to n/2 go back down, the rest go up
@@ -129,13 +128,37 @@ static int opt_parent(const graph_t *g, int v, int root) {
     return phi_inv(binomial_parent(w) ^ phi(root));
 }
 
+//k-th vertex of a Hamiltonian path that starts at the root
+static int chain_vertex(const graph_t *g, int k, int root) {
+    if (g->id == G_TORUS2D) {
+        //Snake: row x left to right, next row right to left
+        int x = k / 8;
+        int y = (x % 2 == 0) ? (k % 8) : (7 - k % 8);
+        return 8 * mod(root / 8 + x, 8) + mod(root % 8 + y, 8);
+    }
+
+    //Reflected Gray code, one bit flips per step; G2 takes it through phi
+    int label = k ^ (k >> 1);
+    if (g->id == G_HYPERCUBE) {
+        return label ^ root;
+    }
+    return phi_inv(label ^ phi(root));
+}
+
 void tree_build(const graph_t *g, tree_id_t t, int root, tree_t *T) {
     memset(T, 0, sizeof(*T));
     T->id = t;
     T->root = root;
 
-    for (int v = 0; v < NV; v++) {
-        T->parent[v] = (v == root) ? -1 : opt_parent(g, v, root);
+    if (t == T_OPT) {
+        for (int v = 0; v < NV; v++) {
+            T->parent[v] = (v == root) ? -1 : opt_parent(g, v, root);
+        }
+    } else {
+        T->parent[root] = -1;
+        for (int k = 1; k < NV; k++) {
+            T->parent[chain_vertex(g, k, root)] = chain_vertex(g, k - 1, root);
+        }
     }
     for (int v = 0; v < NV; v++) {
         int p = T->parent[v];
