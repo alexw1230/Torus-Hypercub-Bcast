@@ -1,8 +1,10 @@
 #include "mybcast.h"
-#include <stdio.h>
-#include <stdlib.h>
 
 #define BCAST_TAG 530
+
+//Most chunks a rank keeps in flight at once (receives, and sends per child).
+//Posting every chunk at once ran out of shared-memory mappings at ~10^5 chunks
+#define BCAST_WINDOW 64
 
 MPI_Comm graph_comm_create(const graph_t *g) {
     int index[NV];
@@ -68,23 +70,18 @@ int My_Bcast(double *buf, int n, const tree_t *T, int chunk, MPI_Comm gcomm) {
     int nc = T->nchild[me];
     const int *kids = T->child[me];
 
-    MPI_Request *rreq = NULL;
-    MPI_Request *sreq = NULL;
-    if (parent >= 0) {
-        rreq = malloc((size_t)nchunks * sizeof(MPI_Request));
-    }
-    if (nc > 0) {
-        sreq = malloc((size_t)nchunks * nc * sizeof(MPI_Request));
-    }
-    if ((parent >= 0 && !rreq) || (nc > 0 && !sreq)) {
-        fprintf(stderr, "rank %d: request allocation failed\n", me);
-        MPI_Abort(MPI_COMM_WORLD, 3);
+    //Chunk k uses slot k % BCAST_WINDOW in both rings
+    MPI_Request rreq[BCAST_WINDOW];
+    MPI_Request sreq[BCAST_WINDOW * MAXDEG];
+    for (int s = 0; s < BCAST_WINDOW * MAXDEG; s++) {
+        sreq[s] = MPI_REQUEST_NULL;
     }
 
-    //Post every receive up front so chunks land directly in buf. Messages from
-    //one sender with one tag arrive in order, so chunk k matches receive k
+    //Post the first window of receives so chunks land directly in buf. Messages
+    //from one sender with one tag arrive in order, and receives are always
+    //posted in chunk order, so chunk k matches receive k
     if (parent >= 0) {
-        for (int k = 0; k < nchunks; k++) {
+        for (int k = 0; k < nchunks && k < BCAST_WINDOW; k++) {
             int off = k * chunk;
             int len = (off + chunk <= n) ? chunk : n - off;
             MPI_Irecv(buf + off, len, MPI_DOUBLE, parent, BCAST_TAG, gcomm, &rreq[k]);
@@ -95,19 +92,34 @@ int My_Bcast(double *buf, int n, const tree_t *T, int chunk, MPI_Comm gcomm) {
     for (int k = 0; k < nchunks; k++) {
         int off = k * chunk;
         int len = (off + chunk <= n) ? chunk : n - off;
+        int slot = k % BCAST_WINDOW;
+
         if (parent >= 0) {
-            MPI_Wait(&rreq[k], MPI_STATUS_IGNORE);
+            MPI_Wait(&rreq[slot], MPI_STATUS_IGNORE);
+
+            //Reuse the slot for the receive one window ahead
+            int next = k + BCAST_WINDOW;
+            if (next < nchunks) {
+                int noff = next * chunk;
+                int nlen = (noff + chunk <= n) ? chunk : n - noff;
+                MPI_Irecv(buf + noff, nlen, MPI_DOUBLE, parent, BCAST_TAG, gcomm,
+                          &rreq[slot]);
+            }
         }
-        for (int i = 0; i < nc; i++) {
-            MPI_Isend(buf + off, len, MPI_DOUBLE, kids[i], BCAST_TAG, gcomm,
-                      &sreq[(size_t)k * nc + i]);
+
+        if (nc > 0) {
+            //Sends of chunk k - BCAST_WINDOW must finish before their slot is reused
+            if (k >= BCAST_WINDOW) {
+                MPI_Waitall(nc, &sreq[slot * nc], MPI_STATUSES_IGNORE);
+            }
+            for (int i = 0; i < nc; i++) {
+                MPI_Isend(buf + off, len, MPI_DOUBLE, kids[i], BCAST_TAG, gcomm,
+                          &sreq[slot * nc + i]);
+            }
         }
     }
     if (nc > 0) {
-        MPI_Waitall(nchunks * nc, sreq, MPI_STATUSES_IGNORE);
+        MPI_Waitall(BCAST_WINDOW * nc, sreq, MPI_STATUSES_IGNORE);
     }
-
-    free(rreq);
-    free(sreq);
     return MPI_SUCCESS;
 }
