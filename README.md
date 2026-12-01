@@ -37,7 +37,7 @@ Vertex v runs on MPI rank v:
 
 | Network | Vertex | Rank | Neighbors |
 | -------- | -------- | -------- | -------- |
-| $G_1$ | $(x, y) \in \mathbb{Z}_8^2$ | $8x + y$ | $(x \pm 1, y),\ (x, y \pm 1)$ |
+| $G_1$ | $(x, y) \in \mathbb{Z}_8^2$ | $8x + y$ | $\pm 1$ in one coordinate |
 | $G_2$ | $(a, b, c) \in \mathbb{Z}_4^3$ | $16a + 4b + c$ | $\pm 1$ in one coordinate |
 | $G_3$ | $s \in \{0,1\}^6$ | $s$ as a binary number | $s \oplus 2^d,\ d = 0, \dots, 5$ |
 
@@ -46,35 +46,41 @@ The same neighbor lists feed both the analysis and `MPI_Graph_create`, so the tw
 - **Distance matrices:** computed by a breadth-first search from every vertex.
 
 ### Isomorphism $G_2 \cong G_3$ ###
-With the Gray code $g(a) = a \oplus \lfloor a/2 \rfloor$ (0 → 00, 1 → 01, 2 → 11, 3 → 10), let
+Each axis of $G_2$ is a ring of 4 points, 0–1–2–3–0. Every point has two neighbors and isn't connected to the point across from it. The 2-bit strings 00, 01, 11, 10 form the same ring if two strings are neighbors when they differ in one bit: 00 is next to 01 and 10, but not 11. The Gray code $g(a) = a \oplus \lfloor a/2 \rfloor$ lines the two rings up:
+
+| a | 0 | 1 | 2 | 3 |
+| -------- | -------- | -------- | -------- | -------- |
+| g(a) | 00 | 01 | 11 | 10 |
+
+Moving one step around the ring, including the wrap from 3 back to 0, flips exactly one bit, and jumping across it (0 and 2, 1 and 3) flips two. Plain binary doesn't work, since 1 = 01 and 2 = 10 are neighbors on the ring but differ in two bits.
+
+To map all of $G_2$, I Gray-code each coordinate and glue the three codes together into one 6-bit label. I call this map $\varphi$:
 
 $$\varphi(a, b, c) = g(a)\, g(b)\, g(c).$$
 
 For example, $\varphi(3, 1, 2) = 10\,01\,11$, so $G_2$ rank 54 maps to $G_3$ rank 39.
 
-**Proof that φ preserves edges.**
-- **The 4-cycle maps onto the square.** The cycle edges 0–1, 1–2, 2–3 and 3–0 map to codes differing in one bit (00–01, 01–11, 11–10, 10–00). The non-edges 0–2 and 1–3 map to codes differing in two bits. So $a, a'$ are adjacent in $\mathbb{Z}_4$ iff $g(a), g(a')$ differ in exactly one bit.
-- **φ is a bijection,** since g is. On 2 bits g is its own inverse, so $\varphi^{-1}$ decodes each 2-bit block with g.
-- **Edges map to edges.** Neighbors in $G_2$ differ by ±1 in exactly one coordinate. Their images differ in exactly one bit of that block and agree elsewhere, so they are neighbors in $Q_6$.
-- **Non-edges map to non-edges.** If $\varphi(u), \varphi(v)$ differ in one bit, that bit is in one block, the other two coordinates are equal, and the remaining coordinates differ by ±1. So u and v are neighbors in $G_2$. ∎
+Two vertices are neighbors in $G_2$ when one coordinate moves one step around its ring and the other two stay the same. That flips one bit in that coordinate's block and leaves the other blocks alone, so the labels differ in exactly one bit and are neighbors in $Q_6$. Going the other way, if two labels differ in one bit, that bit sits in one block. The other two coordinates are equal and the changed one moved one step, so the vertices were neighbors in $G_2$. Since the Gray code gives 0–3 four different codes, every vertex gets its own label and all 64 labels are used, so $\varphi$ is a bijection that keeps exactly the same edges. ∎
 
-Distances are sums over the coordinates in both graphs, so φ preserves all distances too. `graphs.c` also checks every one of the 64 × 64 pairs. The naive map (G2 rank r → G3 rank r) keeps only 96 of the 192 edges, so the Gray code is what makes it work.
+Distances match too, since both graphs count steps coordinate by coordinate. `graphs.c` checks all 64 × 64 pairs. Just keeping the rank number (G2 rank r → G3 rank r) only keeps 96 of the 192 edges.
 
 ### Broadcast Trees and Lower Bounds ###
-**Lower bounds.** Let $D_r$ be the set of vertices holding the message after r rounds, with $D_0 = \{0\}$.
-- **Diameter.** A vertex can only receive from a neighbor that already has the message, so $D_r$ stays within r hops of 0. Reaching every vertex takes r ≥ the eccentricity of 0, which equals the diameter because all three graphs are vertex-transitive: **r ≥ 8 for $G_1$ and r ≥ 6 for $G_2$, $G_3$**.
-- **log₂ 64.** If each node sends one message per round, the informed set at most doubles each round, so $|D_r| \leq 2^r$. Informing 64 vertices then needs **r ≥ 6** on any network.
+**Lower bounds.**
+- **Diameter (how far the message can travel).** A message crosses one link per round, so after r rounds it has only reached vertices within r hops of vertex 0. The farthest vertex is a diameter away, so no broadcast can finish in fewer rounds than the diameter: 8 on $G_1$, 6 on $G_2$ and $G_3$. This holds even if a node sends to all its neighbors at once.
+- **log₂ 64 (how many can hear the message).** If each node sends one message per round, everyone who already has the message can tell at most one new vertex, so the number of informed vertices at most doubles each round: 1, 2, 4, …, 64. Reaching all 64 takes at least 6 rounds on any network.
+
+So $G_1$ needs at least max(8, 6) = 8 rounds, and $G_2$, $G_3$ need at least 6. On $G_1$ distance is the bottleneck; on $G_2$ and $G_3$ both limits bind at once.
 
 **Trees.** Each node sends to the child with the slowest subtree first. Then the single-port finish time is $\text{time}(v) = \max_i (i + \text{time}(c_i))$, and `graphs.c` checks it by simulating the schedule round by round.
 - **$G_3$:** a binomial tree. The parent of s is s with its lowest set bit cleared. The root sends across bit 5, then 4, …, then 0, so the informed set doubles every round: 6 rounds.
-- **$G_2$:** the same binomial tree mapped through φ: 6 rounds. Its root sends to 48, 16, 12, 4, 3, 1, while $G_3$'s sends to 32, 16, 8, 4, 2, 1. Since the algorithm is identical, any timing difference in Task 5 comes from the hardware.
+- **$G_2$:** the same binomial tree mapped through $\varphi$: 6 rounds. Its root sends to 48, 16, 12, 4, 3, 1, while $G_3$'s sends to 32, 16, 8, 4, 2, 1. Since the algorithm is identical, any timing difference in Task 5 comes from the hardware.
 - **$G_1$:** spread along x around row 0, then down every column along y. The root serves its longer side of the ring first, so each ring takes 4 rounds: 4 + 4 = 8 rounds.
 - **Chain, for pipelining:** a path through all 64 vertices. On $G_1$ it snakes through the rows; on $G_3$ it follows the Gray code $k \oplus \lfloor k/2 \rfloor$; on $G_2$ it is the $G_3$ path mapped through $\varphi^{-1}$.
 
 | Network | Tree | Depth | Single-port rounds | Lower bound |
 | -------- | -------- | -------- | -------- | -------- |
 | $G_1$ | dimension-ordered | 8 | **8** | max(8, 6) = 8 |
-| $G_2$ | binomial through φ | 6 | **6** | max(6, 6) = 6 |
+| $G_2$ | binomial through $\varphi$ | 6 | **6** | max(6, 6) = 6 |
 | $G_3$ | binomial | 6 | **6** | max(6, 6) = 6 |
 | all | chain | 63 | 63 | |
 
@@ -85,9 +91,9 @@ Every rank builds the same tree. It receives from its parent with `MPI_Irecv` an
 
 - **`chunk = 0`:** the whole message goes at once.
 - **`chunk = C`:** the message is split into $K = \lceil N/C \rceil$ chunks, and each rank forwards chunk k as soon as it arrives, so every level of the tree works at the same time.
-- **The window:** each rank keeps at most 64 chunks in flight, reusing request slots as they finish. My first version posted all K receives at once, and it hung at about 10⁵ chunks when MPI ran out of shared-memory mappings. Every number in this report comes from the windowed version.
+- **The window:** each rank keeps at most 64 chunks running, reusing request slots as they finish. My first version posted all K receives at once, and it hung at about 10⁵ chunks when MPI ran out of shared-memory mappings. Every number in this report comes from the windowed version.
 
-**Model.** Sending m doubles costs α + mβ.
+**Model.** I use the standard α–β (latency–bandwidth) model, where sending one message of m doubles takes α + mβ. α is the fixed start-up cost of a message, paid no matter how small it is (latency, in seconds), and β is the time to move one double (the inverse of bandwidth, in seconds per double). R is the number of rounds of the tree, and N, C and K are the message size, chunk size and number of chunks from above.
 - **Whole message:** roughly R(α + Nβ), where R is the number of rounds.
 - **Chain, pipelined:** $T \approx (62 + K)(\alpha + C\beta) \approx N\beta + 63(\alpha + C\beta)$. This approaches Nβ, the minimum, since every rank must receive all N doubles. The best chunk size is $C^* = \sqrt{N\alpha/62\beta}$.
 - **Binomial, pipelined, single-port:** the root still sends every chunk 6 times, so I expected pipelining to help it much less.
@@ -118,7 +124,6 @@ FOR variant in {opt whole, opt pipelined, chain pipelined} x {G1, G2, G3}, then 
 
 ## Repo Structure ##
 ```
-.
 ├── src/
 │   ├── main.c             # Arguments, benchmark loop, correctness check, CSV output
 │   ├── mybcast.c          # Graph communicators and My_Bcast()
@@ -132,7 +137,7 @@ FOR variant in {opt whole, opt pipelined, chain pipelined} x {G1, G2, G3}, then 
 ├── Make/
 │   └── Makefile
 ├── Python/
-│   ├── plot_graphs.py     # Task 1 heatmaps
+│   ├── plot_graphs.py     # Heatmaps
 │   └── plot_results.py    # Timing figures and tables
 ├── Images/                # Images for README
 ├── Bash/
@@ -172,8 +177,6 @@ mpirun -np 64 --bind-to core --map-by core ./bcast -n N -r 5 -l 1node -o bcast.c
 | `-o` | Output CSV |
 | `-p` | Prefix for the placement files |
 
-Figures and tables: `python Python/plot_graphs.py results/<jobid>/graphs` and `python Python/plot_results.py results/<jobid> results/<jobid>_chunks`.
-
 ### Experiment Structure ###
 
 |  |  |
@@ -190,7 +193,7 @@ Figures and tables: `python Python/plot_graphs.py results/<jobid>/graphs` and `p
 
 ### Correctness ###
 - All 1,680 timed broadcasts delivered every value to every rank with 0 errors.
-- Every tree edge is a network edge, every optimal tree meets its lower bound, and φ preserves all 64 × 64 adjacencies and distances.
+- Every tree edge is a network edge, every optimal tree meets its lower bound, and $\varphi$ preserves all 64 × 64 adjacencies and distances.
 
 ### Task 1: Degree, Diameter, Average Distance ###
 
