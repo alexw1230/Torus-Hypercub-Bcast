@@ -124,6 +124,7 @@ FOR variant in {opt whole, opt pipelined, chain pipelined} x {G1, G2, G3}, then 
 
 ## Repo Structure ##
 ```
+.
 ├── src/
 │   ├── main.c             # Arguments, benchmark loop, correctness check, CSV output
 │   ├── mybcast.c          # Graph communicators and My_Bcast()
@@ -137,7 +138,7 @@ FOR variant in {opt whole, opt pipelined, chain pipelined} x {G1, G2, G3}, then 
 ├── Make/
 │   └── Makefile
 ├── Python/
-│   ├── plot_graphs.py     # Heatmaps
+│   ├── plot_graphs.py     # Task 1 heatmaps
 │   └── plot_results.py    # Timing figures and tables
 ├── Images/                # Images for README
 ├── Bash/
@@ -177,6 +178,8 @@ mpirun -np 64 --bind-to core --map-by core ./bcast -n N -r 5 -l 1node -o bcast.c
 | `-o` | Output CSV |
 | `-p` | Prefix for the placement files |
 
+Figures and tables: `python Python/plot_graphs.py results/<jobid>/graphs` and `python Python/plot_results.py results/<jobid> results/<jobid>_chunks`.
+
 ### Experiment Structure ###
 
 |  |  |
@@ -210,6 +213,8 @@ These match the closed forms:
 
 ![graphs](Images/graphs.png)
 
+Top row: adjacency matrices. Bottom row: distance matrices.
+
 ### Task 3: Execution Time ###
 `My_Bcast` here uses the optimal tree with the whole message. All times in ms.
 
@@ -232,7 +237,7 @@ These match the closed forms:
 ![time](Images/time_vs_n.png)
 
 ### Task 4: Pipelining ###
-All times in ms, 1 node, N = 10⁸ (800 MB).
+All times in ms, 1 node, N = 10⁸ (800 MB), from the chunk-sweep job (`chunks.sh`).
 
 | Variant | $G_1$ | $G_2$ | $G_3$ |
 | -------- | -------- | -------- | -------- |
@@ -248,7 +253,7 @@ All times in ms, 1 node, N = 10⁸ (800 MB).
 
 The full sweep (8, 16, 32, 64, 512 KB and 4 MB) is in the figure, and `Images/pipeline_2node.png` shows the same pattern on two nodes.
 
-Speedup of the best pipelined variant over the whole message and over `MPI_Bcast`:
+Speedup of the best pipelined variant over the whole message and over `MPI_Bcast`. Every ratio uses times from the main run only, so the pipelined and whole-message numbers always come from the same job. The sweep's whole-message times above differ from the Task 3 table by up to 5%, which is normal job-to-job variation (see Run-to-Run Variance).
 
 | N | Placement | $G_1$ | $G_2$ | $G_3$ | vs MPI_Bcast |
 | -------- | -------- | -------- | -------- | -------- | -------- |
@@ -287,10 +292,10 @@ Measured optimal-tree edges by the slowest hardware boundary they cross:
 ## Performance Analysis & Questions ##
 
 ### How Does My_Bcast Compare to MPI_Bcast? ###
-With the whole message, `My_Bcast` is slower than `MPI_Bcast` at every N, and the three networks rank by their round counts.
+With the whole message, `My_Bcast` is slower than `MPI_Bcast` in most cases, and the three networks rank by their round counts. The one exception is N = 10⁶ on one node, where $G_2$ (9.14 ms) and $G_3$ (8.00 ms) beat `MPI_Bcast` (9.44 ms). From N = 10⁷ up, `MPI_Bcast` is faster in both placements.
 - At N = 10³, $G_1$ (8 rounds, 28.0 µs) is 1.74× slower than $G_3$ (6 rounds, 16.1 µs). That's more than 8/6 = 1.33, because $G_1$'s tree also crosses more L3 and socket boundaries.
 - At N = 10⁸, each round is close to one full 800 MB copy (0.21–0.27 s), so $G_1$ takes 1.5× as long as $G_3$.
-- `MPI_Bcast` is about 2× faster at N = 10³. OpenMPI uses its own tuned algorithms and shared-memory paths. My version pays for a separate `Irecv`/`Isend` per tree edge on a graph communicator.
+- At N = 10³, `MPI_Bcast` is 1.8× faster than $G_3$ on one node and 1.3× faster on two. OpenMPI uses its own tuned algorithms and shared-memory paths, while my version pays for a separate `Irecv`/`Isend` per tree edge on a graph communicator.
 
 Pipelined, `My_Bcast` beats `MPI_Bcast` by 1.4–1.9× for every N ≥ 10⁶, in both placements.
 
@@ -331,10 +336,10 @@ This would only matter when copies are large, which matches when the gap appears
 I ran the full experiment twice in independent jobs, and the chunk sweep once more.
 - **Whole-message and `MPI_Bcast`:** the code is identical across jobs, and medians differed by up to 1.36×. The largest differences were at N = 10³, where times are only tens of µs.
 - **Pipelined variants run in two jobs:** they agreed within 1% on average.
-- **Conclusions:** every one held in all jobs, including the direction of the $G_2$/$G_3$ ratio at every N and placement. So the report relies on medians and on patterns that repeat across jobs, not on any single number.
+- **Conclusions:** every one held in all jobs. $G_2$ was slower than $G_3$ on one node at every N, the two were within 4% on two nodes for small N (0.98–1.04, so either one can come out ahead), and $G_2$ was 6–12% slower on two nodes for large N. So the report relies on medians and on patterns that repeat across jobs, not on any single number.
 
 ### Scalability ###
 - Small messages are limited by latency, so the round count decides the time: 8 rounds on $G_1$ vs 6 on $G_2$ and $G_3$.
 - Large whole messages cost about one full copy per round, so the round count still decides.
-- Pipelined large messages are limited by copy bandwidth, so all three networks perform the same.
+- Pipelined large messages are limited by copy bandwidth, so all three networks perform about the same.
 - Where the ranks sit on the hardware (socket, L3 cache, node) matters as much as which network they form.
